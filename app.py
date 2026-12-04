@@ -15,7 +15,7 @@ load_dotenv(os.path.join(os.path.dirname(__file__), ".env"))
 key = os.environ.get("BEARCAT_KEY", "")
 
 url = "https://apim-azr-ue2-bgpt-prd-ucin.azure-api.net/openai/deployments/gpt-5.4-ptu/chat/completions?api-version=2024-10-21"
-NO_ANSWER = "The file does not answer this question."
+NO_ANSWER = "Deep Search cannot use this file to answer your question"
 instructions = (
     "Answer in plain sentences using the provided documents, images, and image metadata. Describe visible image contents when asked, "
     "and use EXIF metadata (including GPS values when present) when relevant.\n"
