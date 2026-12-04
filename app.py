@@ -57,6 +57,32 @@ def image_media_type(data):
     return None
 
 
+def prepare_image(data, filename="", mimetype=""):
+    """Convert HEIC/HEIF image bytes to JPEG for the vision API."""
+    name = filename.lower()
+    is_heic = (
+        name.endswith((".heic", ".heif"))
+        or mimetype.lower() in ("image/heic", "image/heif")
+        or (
+            len(data) >= 12
+            and data[4:8] == b"ftyp"
+            and data[8:12] in (b"heic", b"heix", b"hevc", b"hevx", b"mif1", b"msf1")
+        )
+    )
+
+    if is_heic:
+        from pillow_heif import register_heif_opener
+        from PIL import Image
+
+        register_heif_opener()
+        with Image.open(io.BytesIO(data)) as image:
+            output = io.BytesIO()
+            image.convert("RGB").save(output, format="JPEG")
+            return output.getvalue(), "image/jpeg"
+
+    return data, image_media_type(data)
+
+
 def image_data_url(data, media_type):
     """Encode image bytes in the data URL format expected by the vision API."""
     encoded = base64.b64encode(data).decode("ascii")
@@ -149,17 +175,21 @@ def ask():
     images = []
     for upload in uploads:
         data = upload.read()
-        media_type = image_media_type(data)
+        try:
+            image_data, media_type = prepare_image(data, upload.filename, upload.mimetype)
+        except (OSError, ValueError):
+            return render_template_string(RESULT_PAGE, files=[u.filename for u in uploads],
+                                          prompt=prompt, answer="An uploaded image is damaged or cannot be read. Try another image.")
         if media_type:
             try:
                 file_texts.append(("EXIF metadata for " + upload.filename, image_exif_text(data)))
             except (OSError, ValueError):
                 return render_template_string(RESULT_PAGE, files=[u.filename for u in uploads],
                                               prompt=prompt, answer="An uploaded image is damaged or cannot be read. Try another image.")
-            images.append((upload.filename, data, media_type))
+            images.append((upload.filename, image_data, media_type))
         elif upload.mimetype.startswith("image/"):
             return render_template_string(RESULT_PAGE, files=[u.filename for u in uploads],
-                                          prompt=prompt, answer="An uploaded image is empty, invalid, or in an unsupported format. Use PNG, JPEG, GIF, or WebP.")
+                                          prompt=prompt, answer="An uploaded image is empty, invalid, or in an unsupported format. Use PNG, JPEG, GIF, HEIC, HEIF, or WebP.")
         else:
             file_texts.append((upload.filename, read_any(upload.filename, data)))   # bytes -> text
     for index, image_hex in enumerate(hex_images, start=1):
@@ -168,16 +198,20 @@ def ask():
         except ValueError:
             return render_template_string(RESULT_PAGE, files=[], prompt=prompt,
                                           answer="Hex image " + str(index) + " is invalid. Paste hexadecimal bytes only.")
-        media_type = image_media_type(data)
+        try:
+            image_data, media_type = prepare_image(data, "Hex image " + str(index))
+        except (OSError, ValueError):
+            return render_template_string(RESULT_PAGE, files=[], prompt=prompt,
+                                          answer="Hex image " + str(index) + " is damaged or cannot be read.")
         if not media_type:
             return render_template_string(RESULT_PAGE, files=[], prompt=prompt,
-                                          answer="Hex image " + str(index) + " is not a supported PNG, JPEG, GIF, or WebP image.")
+                                          answer="Hex image " + str(index) + " is not a supported PNG, JPEG, GIF, HEIC, HEIF, or WebP image.")
         try:
             file_texts.append(("EXIF metadata for Hex image " + str(index), image_exif_text(data)))
         except (OSError, ValueError):
             return render_template_string(RESULT_PAGE, files=[], prompt=prompt,
                                           answer="Hex image " + str(index) + " is damaged or cannot be read.")
-        images.append(("Hex image " + str(index), data, media_type))
+        images.append(("Hex image " + str(index), image_data, media_type))
     file_names = [u.filename for u in uploads] + ["Hex image " + str(index) for index in range(1, len(hex_images) + 1)]
     answer = ask_files(file_texts, images, prompt)           # the model reads every file and image
     return render_template_string(RESULT_PAGE, files=file_names, prompt=prompt, answer=answer)
@@ -461,9 +495,9 @@ INDEX_PAGE = """<!doctype html>
     <form class="card" action="/ask" method="post" enctype="multipart/form-data"
           onsubmit="this.querySelector('button').textContent = 'Reading your files...';">
       <label for="file">Your images: one or more</label>
-      <input type="file" id="file" name="file" accept="image/*" multiple>
+      <input type="file" id="file" name="file" accept="image/*,.heic,.heif" multiple>
       <label for="image_hex">Or paste full image file bytes as hex (one image per line)</label>
-      <textarea id="image_hex" name="image_hex" rows="4" placeholder="Hex-encoded PNG, JPEG, GIF, or WebP file bytes"></textarea>
+      <textarea id="image_hex" name="image_hex" rows="4" placeholder="Hex-encoded PNG, JPEG, GIF, HEIC, HEIF, or WebP file bytes"></textarea>
       <label for="prompt">Your question</label>
       <textarea id="prompt" name="prompt" rows="3"></textarea>
       <button type="submit">Ask</button>
@@ -518,3 +552,4 @@ if __name__ == "__main__":
 #   Address already in use       -> another app (Week 10?) is still running: press Control+C in its terminal
 #   Page looks the same after a change -> save app.py; Flask restarts by itself; then Cmd+Shift+R (Windows: Ctrl+F5)
 #   Windows: use py instead of python3.
+#

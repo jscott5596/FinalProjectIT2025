@@ -4,3 +4,4 @@ pypdf
 python-docx
 python-dotenv
 Pillow>=9.1
+pillow-heif
